@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -11,12 +11,12 @@ import {
   Network,
   Pause,
   Play,
+  RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
   XCircle,
 } from "lucide-react";
-import { RingGraph } from "./components/RingGraph";
 import { TimelineChart } from "./components/TimelineChart";
 import type {
   AlertItem,
@@ -27,9 +27,32 @@ import type {
   SeverityLevel,
 } from "./types";
 
+const RingGraph = lazy(() => import("./components/RingGraph"));
+
 type TabId = "queue" | "rings" | "search" | "metrics" | "health";
 const AUDIT_STORAGE_KEY = "ringwatch_audit_log_v1";
 const CASE_STATE_KEY = "ringwatch_case_states_v1";
+
+const TAB_TO_PATH: Record<TabId, string> = {
+  queue: "/",
+  rings: "/rings",
+  search: "/search",
+  metrics: "/metrics",
+  health: "/health",
+};
+
+function tabFromPath(pathname: string): TabId {
+  const clean = pathname.replace(/\/+$/, "") || "/";
+  if (clean === "/rings") return "rings";
+  if (clean === "/search") return "search";
+  if (clean === "/metrics") return "metrics";
+  if (clean === "/health") return "health";
+  return "queue";
+}
+
+function shortId(id: string): string {
+  return id.length > 6 ? `…${id.slice(-6)}` : id;
+}
 
 interface CaseState {
   status: CaseStatus;
@@ -61,11 +84,12 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [tab, setTab] = useState<TabId>("queue");
+  const [tab, setTab] = useState<TabId>(() => tabFromPath(window.location.pathname));
   const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
   const [sevFilter, setSevFilter] = useState<SeverityLevel | "all">("all");
   const [gtFilter, setGtFilter] = useState<GroundTruthLabel | "all">("all");
   const [statusFilter, setStatusFilter] = useState<CaseStatus | "all">("all");
+  const [trailOnly, setTrailOnly] = useState(false);
   const [tagFilter, setTagFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [role, setRole] = useState<"analyst" | "admin">("analyst");
@@ -92,6 +116,20 @@ function App() {
     }
   });
 
+  const navigateTab = (next: TabId) => {
+    setTab(next);
+    const targetPath = TAB_TO_PATH[next];
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({ tab: next }, "", targetPath);
+    }
+  };
+
+  useEffect(() => {
+    const onPop = () => setTab(tabFromPath(window.location.pathname));
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
   useEffect(() => {
     let active = true;
     fetch("/data/ringwatch_digest.json")
@@ -103,7 +141,9 @@ function App() {
         if (!active) return;
         setDigest(d);
         setSimCursor(d.alerts.length);
-        setSelectedAlertId(d.alerts[0]?.alertId ?? null);
+        // Default to first alert with an active forward money trail so recruiters see hops right away
+        const firstWithTrail = d.alerts.find((a) => (d.rings[a.ringId]?.moneyTrail.length ?? 0) > 0);
+        setSelectedAlertId(firstWithTrail?.alertId ?? d.alerts[0]?.alertId ?? null);
         setLoading(false);
       })
       .catch((err: unknown) => {
@@ -125,7 +165,6 @@ function App() {
     }
   }, [caseStates, auditLog]);
 
-  // Simulated live feed playback stepping chronologically across real flagged test alerts
   useEffect(() => {
     if (!simPlaying || !digest) return;
     const id = window.setInterval(() => {
@@ -150,13 +189,15 @@ function App() {
   }, [digest, caseStates, simCursor]);
 
   const filteredAlerts = useMemo(() => {
+    if (!digest) return [];
     return effectiveAlerts.filter((a) => {
       if (sevFilter !== "all" && a.severity !== sevFilter) return false;
       if (gtFilter !== "all" && a.groundTruth !== gtFilter) return false;
       if (statusFilter !== "all" && a.status !== statusFilter) return false;
+      if (trailOnly && (digest.rings[a.ringId]?.moneyTrail.length ?? 0) === 0) return false;
       return true;
     });
-  }, [effectiveAlerts, sevFilter, gtFilter, statusFilter]);
+  }, [digest, effectiveAlerts, sevFilter, gtFilter, statusFilter, trailOnly]);
 
   const selectedAlert = useMemo(() => {
     if (!digest) return null;
@@ -169,6 +210,21 @@ function App() {
   }, [digest, effectiveAlerts, filteredAlerts, selectedAlertId]);
 
   const selectedRing = selectedAlert && digest ? digest.rings[selectedAlert.ringId] ?? null : null;
+
+  const openAlertFromAnywhere = (alertId: string) => {
+    if (!digest) return;
+    const idx = digest.alerts.findIndex((a) => a.alertId === alertId);
+    if (idx >= 0 && idx + 1 > simCursor) {
+      setSimCursor(digest.alerts.length);
+      setSimPlaying(false);
+    }
+    setSevFilter("all");
+    setGtFilter("all");
+    setStatusFilter("all");
+    setTrailOnly(false);
+    setSelectedAlertId(alertId);
+    navigateTab("queue");
+  };
 
   const allPatternTags = useMemo(() => {
     if (!digest) return [];
@@ -285,11 +341,11 @@ function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
-      {/* Top Global Banner: Dataset Provenance & Decision-Support Disclaimer */}
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur">
+      {/* Sticky on desktop/tablet only so mobile viewport keeps ample scroll space */}
+      <header className="sm:sticky sm:top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 shadow-lg shadow-sky-900/40">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 shadow-lg shadow-sky-900/40">
               <ShieldAlert className="h-5 w-5 text-white" />
             </div>
             <div>
@@ -310,8 +366,9 @@ function App() {
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <label className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-slate-300">
-              Role:
+              <span>Role:</span>
               <select
+                aria-label="Active review role"
                 value={role}
                 onChange={(e) => setRole(e.target.value as "analyst" | "admin")}
                 className="bg-transparent font-semibold text-sky-300 outline-none"
@@ -331,8 +388,10 @@ function App() {
           </div>
         </div>
 
-        {/* Navigation */}
-        <nav className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 pb-2">
+        <nav
+          aria-label="Main sections"
+          className="no-scrollbar mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 pb-2"
+        >
           {(
             [
               ["queue", "Alert Queue", ShieldAlert],
@@ -345,7 +404,8 @@ function App() {
             <button
               key={id}
               type="button"
-              onClick={() => setTab(id)}
+              aria-current={tab === id ? "page" : undefined}
+              onClick={() => navigateTab(id)}
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                 tab === id
                   ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40"
@@ -360,7 +420,6 @@ function App() {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-5 space-y-5">
-        {/* KPI Strip */}
         <section className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 tabular-nums">
           <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3">
             <div className="text-[11px] text-slate-400">Real Graph Nodes</div>
@@ -398,17 +457,28 @@ function App() {
           </div>
         </section>
 
-        {/* TAB 1: LIVE ALERT QUEUE */}
         {tab === "queue" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Left Queue Panel */}
             <div className="lg:col-span-4 flex flex-col rounded-xl border border-slate-800 bg-slate-900/40 overflow-hidden">
               <div className="border-b border-slate-800 p-3 space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
                     Test-Set Alert Queue ({filteredAlerts.length})
                   </span>
                   <div className="flex items-center gap-1">
+                    {simCursor < digest.alerts.length && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSimPlaying(false);
+                          setSimCursor(digest.alerts.length);
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200 hover:bg-slate-800"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Show All ({digest.alerts.length})
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -423,26 +493,50 @@ function App() {
                   </div>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-                  <select value={sevFilter} onChange={(e) => setSevFilter(e.target.value as SeverityLevel | "all")} className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-200">
+                  <select
+                    aria-label="Filter by severity"
+                    value={sevFilter}
+                    onChange={(e) => setSevFilter(e.target.value as SeverityLevel | "all")}
+                    className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-200"
+                  >
                     <option value="all">All sev</option>
                     <option value="critical">critical</option>
                     <option value="high">high</option>
                     <option value="medium">medium</option>
                     <option value="low">low</option>
                   </select>
-                  <select value={gtFilter} onChange={(e) => setGtFilter(e.target.value as GroundTruthLabel | "all")} className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-200">
+                  <select
+                    aria-label="Filter by ground truth label"
+                    value={gtFilter}
+                    onChange={(e) => setGtFilter(e.target.value as GroundTruthLabel | "all")}
+                    className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-200"
+                  >
                     <option value="all">All labels</option>
                     <option value="illicit">illicit (1)</option>
                     <option value="licit">licit (2)</option>
                     <option value="unknown">unknown (3)</option>
                   </select>
-                  <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as CaseStatus | "all")} className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-200">
+                  <select
+                    aria-label="Filter by case status"
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value as CaseStatus | "all")}
+                    className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-200"
+                  >
                     <option value="all">All status</option>
                     <option value="open">open</option>
                     <option value="confirmed_suspicious">confirmed</option>
                     <option value="dismissed">dismissed</option>
                   </select>
                 </div>
+                <label className="flex items-center gap-2 text-[11px] text-slate-400 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={trailOnly}
+                    onChange={(e) => setTrailOnly(e.target.checked)}
+                    className="rounded border-slate-600 bg-slate-950 accent-sky-500"
+                  />
+                  Only alerts with forward money-trail hops
+                </label>
               </div>
 
               <div className="max-h-[680px] overflow-y-auto divide-y divide-slate-800/70">
@@ -453,10 +547,13 @@ function App() {
                 ) : (
                   filteredAlerts.map((a) => {
                     const active = selectedAlert?.alertId === a.alertId;
+                    const trailLen = digest.rings[a.ringId]?.moneyTrail.length ?? 0;
                     return (
                       <button
                         key={a.alertId}
                         type="button"
+                        aria-current={active ? "true" : undefined}
+                        aria-label={`${a.alertId}, transaction ${a.txId}, score ${a.riskScore.toFixed(3)}, ground truth ${a.groundTruth}, status ${a.status}, ${trailLen} forward hops`}
                         onClick={() => setSelectedAlertId(a.alertId)}
                         className={`w-full text-left px-3 py-2.5 transition ${
                           active ? "bg-sky-500/10 border-l-2 border-sky-400" : "hover:bg-slate-800/40"
@@ -478,7 +575,13 @@ function App() {
                           <span className={`rounded px-1 py-0.5 ${statusBadge(a.status)}`}>
                             {a.status === "confirmed_suspicious" ? "confirmed" : a.status}
                           </span>
-                          <span className="text-slate-500">{a.btc != null ? `${a.btc.toFixed(3)} BTC` : "no BTC"}</span>
+                          {trailLen > 0 ? (
+                            <span className="rounded bg-sky-500/15 px-1 py-0.5 text-sky-300">
+                              {trailLen} hops
+                            </span>
+                          ) : (
+                            <span className="text-slate-500">sink</span>
+                          )}
                         </div>
                       </button>
                     );
@@ -487,7 +590,6 @@ function App() {
               </div>
             </div>
 
-            {/* Right Detail Panel */}
             <div className="lg:col-span-8 space-y-4">
               {selectedAlert && selectedRing ? (
                 <>
@@ -528,10 +630,17 @@ function App() {
                     </div>
                   </div>
 
-                  <RingGraph ring={selectedRing} />
+                  <Suspense
+                    fallback={
+                      <div className="flex h-[380px] items-center justify-center rounded-xl border border-slate-800 bg-slate-950/70 text-xs text-slate-400">
+                        Loading interactive Cytoscape graph…
+                      </div>
+                    }
+                  >
+                    <RingGraph ring={selectedRing} />
+                  </Suspense>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {/* TreeSHAP Reasons */}
                     <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 space-y-3">
                       <div>
                         <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
@@ -565,7 +674,6 @@ function App() {
                       </div>
                     </div>
 
-                    {/* BFS Money Trail */}
                     <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 space-y-3">
                       <div>
                         <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
@@ -577,15 +685,19 @@ function App() {
                       </div>
                       {selectedRing.moneyTrail.length === 0 ? (
                         <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 text-xs text-slate-400">
-                          No forward outgoing hops found within depth ≤ 3 (terminal sink node or cross-step boundary).
+                          No forward outgoing hops found within depth ≤ 3 (terminal sink node). Toggle "Only alerts with forward money-trail hops" to jump to multi-hop chains.
                         </div>
                       ) : (
                         <div className="max-h-56 overflow-y-auto space-y-1.5 text-[11px] tabular-nums">
                           {selectedRing.moneyTrail.map((h, i) => (
-                            <div key={i} className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1.5">
+                            <div
+                              key={i}
+                              title={`${h.from} → ${h.to}`}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1.5"
+                            >
                               <div className="font-mono text-slate-200 truncate">
                                 <span className="text-sky-400 mr-1.5">h{h.hop}</span>
-                                {h.from.slice(-6)} → {h.to.slice(-6)}
+                                {shortId(h.from)} → {shortId(h.to)}
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
                                 <span className="text-slate-400">t{h.stepFrom}→{h.stepTo}</span>
@@ -599,7 +711,6 @@ function App() {
                     </div>
                   </div>
 
-                  {/* Analyst Case Decision & Append-Only Audit Log */}
                   <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
@@ -610,13 +721,14 @@ function App() {
                       </span>
                     </div>
                     <textarea
+                      aria-label="Mandatory analyst review note"
                       value={noteInput}
                       onChange={(e) => setNoteInput(e.target.value)}
                       rows={2}
                       placeholder="Enter mandatory review rationale (e.g., observed multi-hop fan-out into flagged illicit node; escalating for SAR review)…"
                       className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
                     />
-                    {noteError && <p className="text-xs text-rose-400">{noteError}</p>}
+                    {noteError && <p role="alert" className="text-xs text-rose-400">{noteError}</p>}
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
@@ -668,7 +780,6 @@ function App() {
           </div>
         )}
 
-        {/* TAB 2: RING EXPLORER */}
         {tab === "rings" && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2">
@@ -700,8 +811,7 @@ function App() {
                       key={r.ringId}
                       type="button"
                       onClick={() => {
-                        if (linked) setSelectedAlertId(linked.alertId);
-                        setTab("queue");
+                        if (linked) openAlertFromAnywhere(linked.alertId);
                       }}
                       className="text-left rounded-xl border border-slate-800 bg-slate-900/40 p-4 hover:border-sky-500/50 transition"
                     >
@@ -718,6 +828,11 @@ function App() {
                             {t}
                           </span>
                         ))}
+                        {r.moneyTrail.length > 0 && (
+                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300">
+                            {r.moneyTrail.length} hops
+                          </span>
+                        )}
                         {linked && (
                           <span className={`rounded px-1.5 py-0.5 text-[10px] ${gtBadge(linked.groundTruth)}`}>
                             {linked.groundTruth}
@@ -731,12 +846,12 @@ function App() {
           </div>
         )}
 
-        {/* TAB 3: SEARCH */}
         {tab === "search" && (
           <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-5 space-y-4">
             <div className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2">
               <Search className="h-4 w-4 text-slate-400" />
               <input
+                aria-label="Search real Bitcoin transaction ID"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search real Bitcoin txId (e.g., partial digits from any flagged subgraph)…"
@@ -760,8 +875,7 @@ function App() {
                       onClick={() => {
                         const rId = digest.searchIndex[tid][0];
                         const al = digest.alerts.find((a) => a.ringId === rId);
-                        if (al) setSelectedAlertId(al.alertId);
-                        setTab("queue");
+                        if (al) openAlertFromAnywhere(al.alertId);
                       }}
                       className="rounded bg-sky-500/20 px-2 py-0.5 text-[11px] text-sky-300 hover:bg-sky-500/30"
                     >
@@ -774,7 +888,6 @@ function App() {
           </div>
         )}
 
-        {/* TAB 4: ML METRICS & DAA */}
         {tab === "metrics" && (
           <div className="space-y-4">
             <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 space-y-3">
@@ -846,14 +959,21 @@ function App() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
-                    {digest.daa.algorithms.map((a) => (
-                      <tr key={a.name}>
-                        <td className="py-2 pr-3 font-medium text-slate-100">{a.name}</td>
-                        <td className="py-2 pr-3 font-mono text-sky-300">{a.time_complexity}</td>
-                        <td className="py-2 pr-3 font-mono text-indigo-300">{a.space_complexity}</td>
-                        <td className="py-2 text-slate-300">{a.measured}</td>
-                      </tr>
-                    ))}
+                    {digest.daa.algorithms.map((a) => {
+                      const isBfs = a.name.startsWith("BFS Money-Trail");
+                      return (
+                        <tr key={a.name}>
+                          <td className="py-2 pr-3 font-medium text-slate-100">
+                            {isBfs ? "BFS Money-Trail Tracer (digest: depth ≤ 3; SQL CTE: depth ≤ 4)" : a.name}
+                          </td>
+                          <td className="py-2 pr-3 font-mono text-sky-300">{a.time_complexity}</td>
+                          <td className="py-2 pr-3 font-mono text-indigo-300">{a.space_complexity}</td>
+                          <td className="py-2 text-slate-300">
+                            {isBfs ? "Inspect extracted trails in Alert Queue & Ring Explorer tabs" : a.measured}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -861,7 +981,6 @@ function App() {
           </div>
         )}
 
-        {/* TAB 5: SYSTEM HEALTH & STORAGE */}
         {tab === "health" && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 space-y-3 text-xs">

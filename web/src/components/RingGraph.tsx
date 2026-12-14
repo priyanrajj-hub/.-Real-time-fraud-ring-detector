@@ -10,8 +10,11 @@ interface RingGraphProps {
 
 type LayoutMode = "cose" | "breadthfirst" | "concentric";
 
-function nodeColor(label: RingNode["label"], isSeed: boolean): string {
-  if (isSeed) return "#f43f5e";
+function shortId(id: string): string {
+  return id.length > 6 ? `…${id.slice(-6)}` : id;
+}
+
+function groundTruthFill(label: RingNode["label"]): string {
   if (label === "illicit") return "#ef4444";
   if (label === "licit") return "#10b981";
   return "#64748b";
@@ -39,8 +42,8 @@ export function RingGraph({ ring, onSelectNode }: RingGraphProps) {
         ...ring.nodes.map((n) => ({
           data: {
             id: n.id,
-            label: `${n.id.slice(-5)}\nt=${n.step}`,
-            color: nodeColor(n.label, n.isSeed),
+            label: `${shortId(n.id)}\nt=${n.step}`,
+            color: groundTruthFill(n.label),
             borderColor: n.isSeed ? "#fde047" : n.inCycle ? "#fb923c" : "#0f172a",
             borderWidth: n.isSeed ? 4 : n.inCycle || n.inScc ? 3 : 1.5,
             size: n.isSeed ? 42 : Math.min(36, 22 + (n.inDeg + n.outDeg) * 2),
@@ -131,8 +134,8 @@ export function RingGraph({ ring, onSelectNode }: RingGraphProps) {
         <div className="flex flex-wrap items-center gap-3 text-slate-300">
           <span className="font-semibold text-slate-100">{ring.ringId}</span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-yellow-300" />
-            Seed
+            <span className="h-2.5 w-2.5 rounded-full bg-slate-500 ring-2 ring-yellow-300" />
+            Seed ring
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-2.5 w-2.5 rounded-full bg-red-500" />
@@ -147,11 +150,12 @@ export function RingGraph({ ring, onSelectNode }: RingGraphProps) {
             Unknown (3)
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1" role="group" aria-label="Graph layout mode">
           {(["cose", "breadthfirst", "concentric"] as LayoutMode[]).map((m) => (
             <button
               key={m}
               type="button"
+              aria-pressed={layoutMode === m}
               onClick={() => setLayoutMode(m)}
               className={`rounded px-2 py-0.5 capitalize transition ${
                 layoutMode === m
@@ -166,6 +170,7 @@ export function RingGraph({ ring, onSelectNode }: RingGraphProps) {
             type="button"
             onClick={() => cyRef.current?.fit(undefined, 24)}
             title="Fit graph"
+            aria-label="Fit graph to viewport"
             className="ml-1 rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
           >
             <Maximize2 className="h-3.5 w-3.5" />
@@ -173,12 +178,17 @@ export function RingGraph({ ring, onSelectNode }: RingGraphProps) {
         </div>
       </div>
 
-      <div ref={containerRef} className="h-[340px] w-full bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:18px_18px]" />
+      <div
+        ref={containerRef}
+        role="img"
+        aria-label={`Directed transaction graph for ${ring.ringId} with ${ring.memberCount} nodes and ${ring.edgeCount} edges centered on txId ${ring.seedTxId}. Node fills reflect ground truth labels; gold ring marks the seed alert.`}
+        className="h-[340px] w-full bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:18px_18px]"
+      />
 
       {selected && (
         <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 border-t border-slate-800 bg-slate-900/60 px-3 py-2 text-[11px] tabular-nums">
           <div className="col-span-2 sm:col-span-2">
-            <div className="text-slate-400">Selected txId</div>
+            <div className="text-slate-400">Selected txId {selected.isSeed ? "(Seed)" : ""}</div>
             <div className="font-mono font-semibold text-slate-100 truncate">{selected.id}</div>
           </div>
           <div>
@@ -187,10 +197,15 @@ export function RingGraph({ ring, onSelectNode }: RingGraphProps) {
           </div>
           <div>
             <div className="text-slate-400">Ground Truth</div>
-            <div className={
-              selected.label === "illicit" ? "text-red-400 font-semibold" :
-              selected.label === "licit" ? "text-emerald-400 font-semibold" : "text-slate-300"
-            }>
+            <div
+              className={
+                selected.label === "illicit"
+                  ? "text-red-400 font-semibold"
+                  : selected.label === "licit"
+                    ? "text-emerald-400 font-semibold"
+                    : "text-slate-300"
+              }
+            >
               {selected.label}
             </div>
           </div>
@@ -200,10 +215,13 @@ export function RingGraph({ ring, onSelectNode }: RingGraphProps) {
           </div>
           <div>
             <div className="text-slate-400">In/Out · Score</div>
-            <div className="text-sky-300 font-semibold">{selected.inDeg}/{selected.outDeg} · {selected.score.toFixed(3)}</div>
+            <div className="text-sky-300 font-semibold">
+              {selected.inDeg}/{selected.outDeg} · {selected.score.toFixed(3)}
+            </div>
           </div>
         </div>
       )}
     </div>
   );
 }
+export default RingGraph;

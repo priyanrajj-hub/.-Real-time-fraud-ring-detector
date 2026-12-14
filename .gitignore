@@ -28,6 +28,7 @@ __pycache__/
 web/node_modules/
 web/dist/
 web/.vite/
+*.tsbuildinfo
 
 # Local ML large checkpoints (small ONNX/JSON artifacts kept intentionally)
 ml/artifacts/raw_checkpoints/
