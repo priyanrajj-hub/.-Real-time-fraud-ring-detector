@@ -1,0 +1,38 @@
+# Raw datasets (never commit raw CSV/pattern files)
+data/raw/
+data/*.zip
+data/*.csv
+data/*.txt
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+kaggle.json
+
+# Rust build artifacts
+target/
+**/*.rs.bk
+
+# Python environments & caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Frontend build & deps
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Local ML large checkpoints (small ONNX/JSON artifacts kept intentionally)
+ml/artifacts/raw_checkpoints/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.log

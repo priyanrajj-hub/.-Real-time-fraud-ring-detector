@@ -1,0 +1,78 @@
+services:
+  postgres:
+    image: postgres:17.12-alpine3.24
+    container_name: ringwatch-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ringwatch}
+      POSTGRES_USER: ${POSTGRES_USER:-ringwatch}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ringwatch_dev_change_me}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5434}:5432"
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - max_connections=64
+    mem_limit: 1200m
+    volumes:
+      - ringwatch_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ringwatch} -d ${POSTGRES_DB:-ringwatch}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+
+  redpanda:
+    image: redpandadata/redpanda:v26.3.2
+    container_name: ringwatch-redpanda
+    restart: unless-stopped
+    command:
+      - redpanda
+      - start
+      - --kafka-addr
+      - internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr
+      - internal://redpanda:9092,external://127.0.0.1:19092
+      - --pandaproxy-addr
+      - internal://0.0.0.0:8082,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr
+      - internal://redpanda:8082,external://127.0.0.1:18082
+      - --schema-registry-addr
+      - internal://0.0.0.0:8081,external://0.0.0.0:18081
+      - --rpc-addr
+      - redpanda:33145
+      - --advertise-rpc-addr
+      - redpanda:33145
+      - --mode
+      - dev-container
+      - --smp
+      - "1"
+      - --memory
+      - 512M
+      - --overprovisioned
+      - --default-log-level=warn
+    ports:
+      - "127.0.0.1:19092:19092"
+      - "127.0.0.1:19644:9644"
+    mem_limit: 768m
+    volumes:
+      - ringwatch_redpanda_data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true'"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
+
+volumes:
+  ringwatch_pgdata:
+  ringwatch_redpanda_data:

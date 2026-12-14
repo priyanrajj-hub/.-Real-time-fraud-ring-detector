@@ -1,0 +1,16 @@
+[package]
+name = "ringwatch-replayer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+rdkafka.workspace = true
+ringwatch-common = { path = "../ringwatch-common" }
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true

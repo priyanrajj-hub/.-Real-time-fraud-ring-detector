@@ -1,0 +1,12 @@
+[package]
+name = "ringwatch-graph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+ringwatch-common = { path = "../ringwatch-common" }
+rust_decimal.workspace = true
+serde.workspace = true
+thiserror.workspace = true
