@@ -1,6 +1,22 @@
 # RingWatch — Real-Time Fraud Ring Detection Platform
 
-RingWatch detects suspicious money-laundering rings and multi-hop transaction flows using temporal graph algorithms (DAA), a 3NF partitioned PostgreSQL 17 schema (DBMS), causal LightGBM scoring with alert-only TreeSHAP explanations (ML), and an interactive React + TypeScript + Cytoscape analyst dashboard.
+**Live App:** [ringwatch-aml.vercel.app](https://ringwatch-aml.vercel.app)
+
+## What is RingWatch? (In Simple Words)
+
+Think of how criminals try to hide stolen money: instead of making one huge, obvious transfer, they **split it into small payments** and pass it around through a group of accounts (in circles, chains, or spreading out and gathering back together). If you look at just **one** payment alone, it looks totally normal.
+
+**RingWatch is like a smart helper for bank investigators:**
+1. **Watches the connections:** It maps who sends money to whom over time so hidden groups ("fraud rings") become easy to see.
+2. **Flags risky transfers:** A machine-learning model scores each transaction using only past information (never peeking into the future).
+3. **Explains the "why":** For every alert, it shows a simple visual picture of the connected transactions, the money trail, and the main reasons the model flagged it.
+4. **Leaves the decision to humans:** An investigator reviews the alert and clicks **Confirm Suspicious** or **Dismiss** with a written note, saving a permanent record that cannot be edited or deleted. RingWatch **never blocks accounts or accuses anyone on its own**.
+
+*(Also built to stay lightweight on a laptop: big raw datasets are summarized into tiny KB Markdown/JSON files and cleaned up after use, keeping the repo just a few MB.)*
+
+---
+
+RingWatch implements this with temporal graph algorithms (DAA), a 3NF partitioned PostgreSQL 17 schema (DBMS), causal LightGBM scoring with alert-only TreeSHAP explanations (ML), and an interactive React + TypeScript + Cytoscape analyst dashboard.
 
 > **Decision Support Only:** RingWatch assists human AML analysts; it never blocks accounts or accuses anyone automatically. Simulated replays are labeled explicitly on screen.
 
